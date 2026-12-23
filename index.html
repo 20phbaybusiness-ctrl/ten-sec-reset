@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>10秒ストップ</title>
+<style>
+:root{color-scheme:light;--bg:#f2efe9;--panel:#fbfaf7;--ink:#3d4340;--sub:#666c69;--ok:#6b9080;--okbg:#eaf4ef;--ng:#b5838d;--ngbg:#f6ecee;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,"Hiragino Sans","Noto Sans JP",sans-serif;-webkit-user-select:none;user-select:none}
+main{max-width:420px;margin:auto;padding:20px 24px 40px;text-align:center}
+h1{font-size:1rem;margin:0 0 4px}
+p{color:var(--sub);line-height:1.6;margin:8px 0}
+#time{font-size:4.5rem;font-weight:200;font-variant-numeric:tabular-nums;margin:28px 0 4px}
+#msg{min-height:3.2em}
+button{font:inherit;border:0;cursor:pointer;touch-action:manipulation}
+#main{display:block;width:220px;height:220px;border-radius:50%;margin:16px auto 32px;background:var(--ok);color:var(--panel);font-size:1.8rem;font-weight:700}
+#main.run{background:var(--ink)}
+#main:disabled{opacity:.4}
+section{background:var(--panel);border-radius:16px;padding:18px;margin:20px 0}
+#result.ok{background:var(--okbg);--accent:var(--ok)}
+#result.ng{background:var(--ngbg);--accent:var(--ng)}
+#title{font-size:1.8rem;font-weight:700;color:var(--accent)}
+#ring{width:130px;height:130px;margin:28px auto;border-radius:50%;border:8px solid var(--ng);transform:scale(.6)}
+#ring.go{animation:b 4s ease-in-out}
+@keyframes b{50%{transform:scale(1.1)}}
+#sharePreview{display:block;width:100%;border-radius:16px;margin-top:12px;-webkit-user-select:auto;user-select:auto;-webkit-touch-callout:default}
+#linkBtn,#challengeBtn,#shareBtn,#copyBtn{width:100%;margin-top:12px;padding:16px;border-radius:12px;font-weight:700}
+#linkBtn,#challengeBtn{background:var(--ink);color:var(--panel)}
+#shareBtn{background:var(--panel);color:var(--ink);border:1px solid var(--accent)}
+#shared.ok{background:var(--okbg);--accent:var(--ok)}
+#shared.ng{background:var(--ngbg);--accent:var(--ng)}
+.card{background:var(--panel);border-top:6px solid var(--accent);border-radius:12px;padding:16px}
+#sTime{font-size:3.5rem;font-variant-numeric:tabular-nums;color:var(--accent)}
+#sTitle{font-size:1.6rem;font-weight:700;color:var(--accent)}
+#copyBtn{background:var(--panel);color:var(--ink);border:1px solid var(--accent)}
+textarea{width:100%;height:7em;margin-top:8px}
+dl{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:0}
+dt{font-size:.75rem;color:var(--sub)}
+dd{margin:4px 0 0;font-size:1.4rem}
+ul{list-style:none;padding:0;margin:14px 0 0;font-variant-numeric:tabular-nums}
+li{display:flex;justify-content:space-between;padding:6px 0;border-top:1px solid #e2ded6}
+#toast{position:fixed;left:50%;bottom:0;margin-bottom:calc(24px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--panel);padding:10px 18px;border-radius:99px;white-space:nowrap}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>スマホ見すぎリセット</h1>
+<section id="shared" hidden>
+<div class="card">
+<p>相手の記録カード</p>
+<p id="sMeta"></p>
+<div id="sTime"></div>
+<p id="sDiff"></p>
+<div id="sTitle"></div>
+<p id="sComment"></p>
+</div>
+<button id="challengeBtn" type="button">自分も10秒ストップに挑戦</button>
+</section>
+<p>10.00秒ぴったりで止めよう（±0.15秒で解除）</p>
+<div id="time">0.00</div>
+<p id="msg" aria-live="polite">画面を見つめすぎたら、10秒だけ集中。</p>
+<button id="main">スタート</button>
+
+<section id="result" hidden>
+<div id="title"></div>
+<p id="detail"></p>
+<div id="breath" hidden><div id="ring"></div><p id="cue"></p></div>
+<!-- シェア結果カード用（非表示の描画キャンバス） -->
+<canvas id="shareCanvas" width="1080" height="1080" style="display: none;"></canvas>
+
+<p>画像は長押しでも保存できます。</p>
+<img id="sharePreview" alt="シェアカード">
+<button id="linkBtn" type="button">リンクをシェア</button>
+<button id="shareBtn" type="button">画像をシェア</button>
+<button id="copyBtn" type="button">文字だけコピー</button>
+<textarea id="manual" readonly hidden></textarea>
+</section>
+
+<section>
+<p style="margin-top:0">今日の記録</p>
+<dl>
+<div><dt>解除回数</dt><dd id="wins"></dd></div>
+<div><dt>ベスト誤差</dt><dd id="best"></dd></div>
+<div><dt>連続成功</dt><dd id="streak"></dd></div>
+</dl>
+<ul id="history"></ul>
+</section>
+</main>
+<div id="toast" role="status" hidden></div>
+<script>
+const $=id=>document.getElementById(id);
+const KEY='tenStop';
+const CHALLENGE='あなたは10.00秒で止められる？';
+const today=()=>new Date().toLocaleDateString('ja-JP');
+const fresh=()=>({date:today(),wins:0,best:null,streak:0,history:[]});
+let data=fresh(),start=0,raf=0,blob=null,text='',resultLink='';
+
+function load(){
+  try{const d=JSON.parse(localStorage.getItem(KEY));if(d&&d.date)data=d}catch(e){}
+  if(data.date!==today())data=fresh();
+}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(data))}catch(e){}}
+const sec=cs=>(cs/100).toFixed(2);
+const signed=cs=>(cs>0?'+':cs<0?'−':'±')+sec(Math.abs(cs));
+
+function render(){
+  $('wins').textContent=data.wins+'回';
+  $('best').textContent=data.best===null?'−':sec(data.best)+'秒';
+  $('streak').textContent=data.streak;
+  $('history').innerHTML=data.history.map(h=>`<li><span>${sec(h.t)}秒</span><span style="color:var(--${Math.abs(h.t-1000)<=15?'ok':'ng'})">${signed(h.t-1000)}</span></li>`).join('')||'<li>まだ記録がありません</li>';
+}
+
+function tick(){
+  const s=(performance.now()-start)/1000;
+  $('time').textContent=s<2?s.toFixed(2):'??.??';
+  raf=requestAnimationFrame(tick);
+}
+function lock(ms){$('main').disabled=true;setTimeout(()=>$('main').disabled=false,ms)}
+function idle(label){$('main').textContent=label;$('main').classList.remove('run')}
+
+function begin(){
+  leaveShared();
+  $('result').hidden=true;$('manual').hidden=true;
+  $('msg').textContent='心の中で10秒数えて、タップ！';
+  $('main').textContent='ストップ';$('main').classList.add('run');
+  lock(500);
+  start=performance.now();tick();
+}
+
+function judge(t){
+  const diff=t-1000,err=Math.abs(diff),ok=err<=15;
+  const [title,comment]=
+    err<=5?['神業','体内時計、絶好調。']:
+    ok?['お見事','集中力が戻ってきた。']:
+    err<=50?['惜しい','あと少し。ひと呼吸でいける。']:
+    err<=200?['沼りかけ','画面から目を離して深呼吸。']:
+    ['時間が溶けてる','いったんスマホを置こう。'];
+  return {diff,err,ok,title,comment};
+}
+
+// 結果リンク：日付と実測値（1/100秒）だけを Base64URL にする
+function encode(obj){
+  const bytes=new TextEncoder().encode(JSON.stringify(obj));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+}
+function decode(str){
+  const bin=atob(str.replace(/-/g,'+').replace(/_/g,'/'));
+  return JSON.parse(new TextDecoder().decode(Uint8Array.from(bin,c=>c.charCodeAt(0))));
+}
+function makeLink(d,t){return location.href.split('#')[0]+'#r='+encode({d,t})}
+
+function showShared(){
+  $('shared').hidden=true;
+  if(!location.hash.startsWith('#r='))return;
+  try{
+    const {d,t}=decode(location.hash.slice(3));
+    if(!/^\d{4}\/\d{1,2}\/\d{1,2}$/.test(d)||!Number.isInteger(t)||t<0||t>8640000)throw 0;
+    const j=judge(t);
+    $('shared').className=j.ok?'ok':'ng';
+    $('sMeta').textContent=d+'　お題 10.00秒';
+    $('sTime').textContent=sec(t)+'秒';
+    $('sDiff').textContent=`誤差 ${signed(j.diff)}秒`;
+    $('sTitle').textContent=j.title;
+    $('sComment').textContent=j.comment;
+    $('shared').hidden=false;
+  }catch(e){toast('結果リンクを読み込めませんでした')}
+}
+function leaveShared(){
+  $('shared').hidden=true;
+  if(location.hash.startsWith('#r='))history.replaceState(null,'',location.pathname+location.search);
+}
+
+function stop(now){
+  cancelAnimationFrame(raf);
+  const t=Math.round((now-start)/10);start=0;
+  const {diff,err,ok,title,comment}=judge(t);
+  resultLink=makeLink(today(),t);
+  load();
+  if(ok){data.wins++;data.streak++}else data.streak=0;
+  data.best=data.best===null?err:Math.min(data.best,err);
+  data.history=[{t},...data.history].slice(0,5);
+  save();render();
+
+  $('time').textContent=sec(t);
+  $('msg').textContent=ok?'リセット成功（解除）':'失敗（深呼吸リセットへ）';
+  $('title').textContent=title;$('result').className=ok?'ok':'ng';
+  $('detail').textContent=`誤差 ${signed(diff)}秒　${comment}`;
+  $('result').hidden=false;
+  text=`【10秒ストップ】${today()}\nお題 10.00秒 → 実測 ${sec(t)}秒（誤差 ${signed(diff)}秒）\n称号：${title}\n${comment}\n${CHALLENGE}`;
+  draw(t,diff,title,comment,ok);
+  idle('もう一度');
+  if(ok){$('breath').hidden=true;lock(800)}else breathe();
+  $('result').scrollIntoView({behavior:'smooth',block:'nearest'});
+}
+
+function breathe(){
+  const r=$('ring');
+  $('breath').hidden=false;$('main').disabled=true;
+  r.classList.remove('go');void r.offsetWidth;r.classList.add('go');
+  $('cue').textContent='鼻からゆっくり吸って…';
+  setTimeout(()=>$('cue').textContent='口から長く吐いて…',2000);
+  setTimeout(()=>{$('cue').textContent='整いました。もう一度どうぞ。';$('main').disabled=false},4000);
+}
+
+function draw(t,diff,title,comment,ok){
+  const c=$('shareCanvas'),x=c.getContext('2d');
+  const accent=ok?'#6b9080':'#b5838d';
+  x.fillStyle=ok?'#eaf4ef':'#f6ecee';x.fillRect(0,0,1080,1080);
+  x.fillStyle='#fbfaf7';x.fillRect(50,50,980,980);
+  x.fillStyle=accent;x.fillRect(50,50,980,20);
+  x.textAlign='center';
+  const put=(s,y,size,color='#3d4340')=>{x.fillStyle=color;x.font=`${size}px system-ui,sans-serif`;x.fillText(s,540,y,900)};
+  put('10秒ストップ',170,56);
+  put(today()+'　お題 10.00秒',245,40,'#666c69');
+  put(sec(t)+'秒',480,200,accent);
+  put(`誤差 ${signed(diff)}秒`,580,52);
+  put(title,745,110,accent);
+  put(comment,855,44);
+  put(CHALLENGE,965,44,accent);
+  blob=null;
+  c.toBlob(b=>blob=b,'image/png');
+  $('sharePreview').src=c.toDataURL('image/png');
+}
+
+function toast(m){
+  $('toast').textContent=m;$('toast').hidden=false;
+  setTimeout(()=>$('toast').hidden=true,2500);
+}
+async function copy(str){
+  try{await navigator.clipboard.writeText(str);toast('コピーしました')}
+  catch(e){$('manual').value=str;$('manual').hidden=false;$('manual').select();toast('下の文章を長押しでコピー')}
+}
+// 画像を共有できない環境では、PNGをダウンロードする
+function download(){
+  const link=document.createElement('a');
+  link.href=$('sharePreview').src;link.download='ten-second-stop.png';
+  document.body.appendChild(link);link.click();link.remove();
+  toast('保存できない時は画像を長押し');
+}
+$('shareBtn').onclick=async()=>{
+  const file=blob&&new File([blob],'ten-second-stop.png',{type:'image/png'});
+  if(!file||!navigator.share||!navigator.canShare||!navigator.canShare({files:[file]}))return download();
+  try{await navigator.share({files:[file]})}
+  catch(e){if(e.name!=='AbortError')download()}
+};
+$('copyBtn').onclick=()=>copy(text);
+$('linkBtn').onclick=async()=>{
+  if(!/^https?:$/.test(location.protocol))return toast('Web公開したURLで使えます');
+  if(window.isSecureContext&&navigator.share){
+    try{await navigator.share({title:'10秒ストップ',text:CHALLENGE,url:resultLink});return}
+    catch(e){if(e.name==='AbortError')return}
+  }
+  copy(resultLink);
+};
+$('challengeBtn').onclick=()=>{leaveShared();$('main').scrollIntoView({behavior:'smooth',block:'center'})};
+window.addEventListener('hashchange',showShared);
+
+// 指が触れた瞬間で計測する
+function press(){
+  if($('main').disabled)return;
+  start?stop(performance.now()):begin();
+}
+$('main').addEventListener('pointerdown',e=>{if(e.isPrimary&&e.button===0)press()});
+$('main').addEventListener('click',e=>{if(e.detail===0)press()}); // キーボード操作
+
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){
+    if(start){cancelAnimationFrame(raf);start=0;idle('スタート');$('time').textContent='0.00';$('msg').textContent='画面を離れたので中止しました。'}
+  }else{load();render()}
+});
+load();render();showShared();
+</script>
+</body>
+</html>
